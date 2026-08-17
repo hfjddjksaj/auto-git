@@ -6,7 +6,7 @@ description: >-
   .gitignore, installs a Stop hook that auto-commits each round (and pushes when
   an upstream is configured), and makes the initial commit — then keeps
   committing as work continues, and keeps the project's progress files
-  (progress.md, plan.md, and the like) current each round. Trigger it
+  (status.md, progress.md, plan.md, and the like) current each round. Trigger it
   proactively whenever a new code project is being started or scaffolded, even
   if the user never mentions git:
   when they describe or kick off building an app, tool, or library, create the
@@ -39,10 +39,10 @@ This skill combines two mechanisms because they have different strengths:
    runs it, so it cannot be forgotten. This is what *guarantees* nothing is
    lost. An optional companion, `progress-check`, is offered separately during
    setup and **never installed by default** (see step 4): if a round changed
-   files but left `progress.md` stale, it blocks the stop once with a reminder
-   so you update the progress files while you still have the context (it never
-   writes content itself, and a `stop_hook_active` guard means it can never
-   loop).
+   files but left both progress files (`status.md`, `progress.md`) untouched, it
+   blocks the stop once with a reminder so you update them while you still have
+   the context (it never writes content itself, and a `stop_hook_active` guard
+   means it can never loop).
 
 2. **You writing real commit messages — the polish.** A hook is a dumb shell
    script; it can only write a generic timestamped message. A commit message
@@ -80,7 +80,15 @@ setup on an already-configured project should change nothing.
 If `.claude/settings.json` already contains a `Stop` hook that runs
 `autocommit`, auto-git is installed. Briefly confirm the pieces exist
 (`.gitignore`, the hook scripts, the initial commit) and stop. Don't duplicate
-anything. Note: `autocommit` present without `progress-check` is a normal,
+anything.
+
+**One exception — migrate the layout before you stop.** If the project has a
+`progress.md` but no `status.md`, it was set up under the old single-file
+layout. Do the split from step 5 and the note upgrade from step 6, then stop.
+Skipping this leaves the project permanently on the old shape, since updating
+the central skill never reaches projects that were set up earlier.
+
+Note: `autocommit` present without `progress-check` is a normal,
 complete install — `progress-check` is opt-in, and its absence usually means
 the user declined it. Don't re-offer it on every re-run; add it (per step 4,
 inserted *before* the `autocommit` entry) only if the user asks for it.
@@ -168,13 +176,13 @@ When the user approves `autocommit`, offer this one as a separate, explicit
 choice, and spell out the consequence so they can actually decide — for example:
 
 > *"Optionally, also install the `progress-check` Stop hook? What it changes:
-> whenever a round modified files but progress.md wasn't updated, the hook
-> blocks the stop once and I keep working — updating the progress files and
-> committing — before the round truly ends. That keeps progress.md reliably
-> current, but some rounds take one extra beat, and it can also fire when you
-> edited files yourself and only asked me a question. If you skip it, nothing
-> else changes: autocommit still commits everything; progress updates just rely
-> on my per-round routine alone."*
+> whenever a round modified files but left both `status.md` and `progress.md`
+> untouched, the hook blocks the stop once and I keep working — updating the
+> progress files and committing — before the round truly ends. That keeps them
+> reliably current, but some rounds take one extra beat, and it can also fire
+> when you edited files yourself and only asked me a question. If you skip it,
+> nothing else changes: autocommit still commits everything; progress updates
+> just rely on my per-round routine alone."*
 
 Install it only on an explicit yes. On a no — or no clear answer — register
 `autocommit` alone and move on; don't re-ask in later rounds.
@@ -226,17 +234,26 @@ If a `Stop` array already exists, add these entries to it rather than replacing
 it. Don't add duplicates if `autocommit` / `progress-check` commands are already
 present.
 
-### 5. Set up progress tracking (progress.md)
+### 5. Set up progress tracking (status.md + progress.md)
 
-auto-git also keeps the project's progress files current each round, so the state
-of the work is always readable and survives context loss between sessions. During
-setup, create `progress.md` from `assets/progress-template.md` if it doesn't
-already exist (never overwrite an existing one).
+auto-git also keeps the project's progress files current, so the state of the
+work is always readable and survives context loss between sessions. There are
+**two files, with opposite semantics** — the whole point is that they never blur
+into each other:
 
-**`progress.md` is a snapshot, not a ledger.** It describes the project *now*:
+| file | what it is | write semantics |
+| --- | --- | --- |
+| `status.md` | a snapshot of the project **now** | overwrite — delete what no longer applies |
+| `progress.md` | the project's **history** — how it got here | append-only — never edit past entries |
+
+During setup, create both from `assets/status-template.md` and
+`assets/progress-template.md` if they don't already exist (never overwrite an
+existing one).
+
+**`status.md` — the snapshot.** It answers "where is this project right now?":
 
 ```markdown
-# Progress
+# Status
 
 ## Current status
 ## Active decisions & constraints
@@ -246,25 +263,56 @@ already exist (never overwrite an existing one).
 
 Every section has overwrite semantics — updating means rewriting it to current
 truth and **deleting** what no longer applies: completed steps, superseded
-decisions, fixed issues. History is git's job, not this file's — every previous
-version is one `git log -p -- progress.md` away, so deleting here never loses
-anything. Two writing rules keep the snapshot trustworthy:
+decisions, fixed issues. Deleting here is safe and expected: anything worth
+remembering was written to `progress.md` when it happened, and every previous
+version is one `git log -p -- status.md` away. Two writing rules keep the
+snapshot trustworthy:
 
 - **Claims carry pointers.** "Auth done (src/auth.ts)" — a later session can
   verify that in seconds; "auth done" alone it can only believe or doubt.
-- **Size tracks task complexity, not elapsed time.** A progress.md that only
+- **Size tracks task complexity, not elapsed time.** A `status.md` that only
   ever grows has become a ledger — trim it on the spot.
 
-**Old-format files:** if the project already has a progress.md with an
-append-only "Log" section (this skill's earlier shape), fold it in on the next
-update — keep the snapshot sections, delete the Log outright; its content is
-already in git history.
+**`progress.md` — the history.** Append-only, **newest entry at the top**, one
+entry per *meaningful node*:
+
+```markdown
+# Progress
+
+## 2026-08-05 14:30 — Login endpoint landed
+- JWT verification in src/auth.ts
+- Fixed sessions not refreshing on expiry
+
+## 2026-08-05 11:02 — Project initialized
+- Scaffold + .gitignore
+```
+
+"Meaningful node" is the filter that keeps this file worth reading: a feature
+landing, a decision made, a real bug fixed, a direction changed, a milestone
+reached. **Not every round.** Typo fixes, formatting passes, and tiny tweaks get
+no entry — `git log` already has them, and padding the history with them is what
+turns it into noise. Past entries are the record: never rewrite or delete them,
+only prepend new ones.
+
+**Migrating an older project (do this, don't skip it).** If the project has a
+`progress.md` that is really a *snapshot* — either the four sections above, or
+this skill's oldest shape with a "Current status" plus an append-only `## Log`
+— split it now:
+
+1. Create `status.md` and move the snapshot sections into it verbatim.
+2. Leave `progress.md` holding history only. If there was a `## Log`, convert
+   its entries into top-level `## <date> — <summary>` entries, **reordered
+   newest-first**. If there was no log at all, start it with a single entry
+   noting the split and the state at that point.
+3. Update the project's `CLAUDE.md` note (step 6) to the two-file wording.
+
+Never drop content during the split — every line either moves to `status.md` or
+stays in `progress.md`.
 
 Leave any other progress-type files the project already has (`plan.md`,
 `TODO.md`, `ROADMAP.md`, a changelog, etc.) in place — you'll keep them current
-each round too, with the same snapshot discipline where it fits (a changelog is
-a deliberate ledger; leave it one). Don't fabricate a planning structure the
-user didn't ask for beyond this one `progress.md`.
+each round too. Don't fabricate a planning structure the user didn't ask for
+beyond these two files.
 
 ### 6. Record the per-round instructions in CLAUDE.md
 
@@ -276,23 +324,31 @@ already there:
 ```markdown
 ## Auto-git: per-round routine
 
+Two progress files, opposite semantics — keep them distinct:
+
+- `status.md` — a snapshot of the project **now**. Overwrite semantics.
+- `progress.md` — the project's **history**. Append-only, newest at the top.
+
 At the end of any round that changed the project, do these before finishing:
 
-1. **Update `progress.md`** — it is a snapshot of the project *now*, not a
-   history. Rewrite its sections (Current status / Active decisions &
-   constraints / Next steps / Known issues) to current truth, and delete
-   anything completed, superseded, or fixed — history lives in `git log`, so
-   deleting here loses nothing. Give claims pointers to where they live in the
-   code ("auth done — src/auth.ts"). If the file only ever grows, it is
-   drifting into a ledger — trim it. If it still has an append-only "Log"
-   section (an older format), fold it in now: keep the snapshot sections,
-   delete the Log outright — its content is already in git history.
-2. **Refresh other progress files** that already exist — check off completed
+1. **Rewrite `status.md`** to current truth — sections (Current status / Active
+   decisions & constraints / Next steps / Known issues) updated, and anything
+   completed, superseded, or fixed **deleted**. Deleting is safe: what mattered
+   is already in `progress.md`, and old versions are in `git log`. Give claims
+   pointers to where they live in the code ("auth done — src/auth.ts"). If the
+   file only ever grows, it is drifting into a ledger — trim it.
+2. **Append to `progress.md` only if this round was a meaningful node** — a
+   feature landed, a decision made, a real bug fixed, a direction changed. Add
+   a new `## YYYY-MM-DD HH:MM — <one-line summary>` section at the **top** of
+   the file, with a few bullets under it. Never edit or delete existing
+   entries. Trivial rounds (typos, formatting, small tweaks) get no entry —
+   `git log` already has them.
+3. **Refresh other progress files** that already exist — check off completed
    items in `plan.md` / `TODO.md`, add a changelog line, etc.
-3. **Update `CLAUDE.md` itself only when this round changed something it
+4. **Update `CLAUDE.md` itself only when this round changed something it
    documents** — architecture, key decisions, commands, or structure. Don't
    rewrite it every round.
-4. **Commit** with a clear, descriptive message as the final step. A Stop hook is
+5. **Commit** with a clear, descriptive message as the final step. A Stop hook is
    a safety net that commits anything left over and pushes when an upstream is
    configured. Commit locally; never rewrite history or force-push.
 
@@ -300,17 +356,18 @@ Rounds that only answered a question and changed nothing need no update or commi
 ```
 
 **Upgrade an older note in place — don't just skip it.** "An equivalent note is
-already there" means one that already carries this snapshot discipline, not merely
+already there" means one that already carries this two-file discipline, not merely
 any auto-git mention. If the project's `CLAUDE.md` has an *older or weaker* version
-of this note — one written before the snapshot rule, or that still tells sessions
-to keep an append-only "Log" — rewrite it to the wording above instead of leaving
-it stale. Preserve any deliberate project-specific choices the old note encoded
-(a commit-only "the hook never pushes" policy, a non-default progress-file name, a
-project working language) and change only the progress-file discipline. One caveat:
-if the project's progress file is gitignored, keep the "delete freely, history is in
-`git log`" clause out of its note — with nothing versioned, deleting there loses
-history, so treat that file as a running log kept readable, not a git-backed
-snapshot. This in-place upgrade is what keeps existing projects from drifting when
+of this note — one that treats `progress.md` as the snapshot, or that still tells
+sessions to keep an append-only "Log" inside it — rewrite it to the wording above
+instead of leaving it stale, and split the files per step 5. Preserve any deliberate
+project-specific choices the old note encoded (a commit-only "the hook never pushes"
+policy, non-default progress-file names, a project working language) and change only
+the progress-file discipline. One caveat: if the project's progress files are
+gitignored, keep the "delete freely, history is in `git log`" clause out of its note
+— with nothing versioned, `status.md` deletions lose history unless the corresponding
+`progress.md` entry was written, so make writing that entry the precondition for
+trimming. This in-place upgrade is what keeps existing projects from drifting when
 this skill is later updated — updating the central skill never touches a project
 that was set up earlier, so the note has to be refreshed the next time setup runs
 there.
@@ -326,22 +383,27 @@ git commit -m "chore: initial commit (auto-git baseline)"
 ```
 
 Then tell the user what you set up in a couple of lines: repo initialized,
-`.gitignore` written, `progress.md` created, Stop hook installed (or skipped, if
-they declined), initial commit made, and whether auto-push is active (it is only
-once they add a remote + upstream).
+`.gitignore` written, `status.md` + `progress.md` created, Stop hook installed
+(or skipped, if they declined), initial commit made, and whether auto-push is
+active (it is only once they add a remote + upstream).
 
 ## Working in an auto-git project (every round after setup)
 
 When a round changed the project, wrap it up in this order before you finish:
 
-1. **Update progress files.** Rewrite `progress.md` as a snapshot of the
-   project *now*: sections to current truth, deleting anything completed,
-   superseded, or fixed (history lives in `git log`; deleting here loses
-   nothing), claims with pointers into the code. Check off / adjust any
-   existing `plan.md`, `TODO.md`, changelog, etc. Update `CLAUDE.md` *only* if
-   this round changed something it documents (architecture, decisions, commands,
-   structure) — don't churn it every round.
-2. **Commit last.** Stage and commit with a message that describes what actually
+1. **Rewrite `status.md`.** It is the snapshot of the project *now*: sections to
+   current truth, deleting anything completed, superseded, or fixed, claims with
+   pointers into the code. This happens every round that changed something.
+2. **Prepend to `progress.md` — only if the round was a meaningful node.** A
+   feature landed, a decision made, a real bug fixed, a direction changed. New
+   `## YYYY-MM-DD HH:MM — <summary>` entry at the top, a few bullets under it,
+   existing entries untouched. A round that fixed a typo or reformatted
+   something gets nothing here.
+3. **Refresh the rest.** Check off / adjust any existing `plan.md`, `TODO.md`,
+   changelog, etc. Update `CLAUDE.md` *only* if this round changed something it
+   documents (architecture, decisions, commands, structure) — don't churn it
+   every round.
+4. **Commit last.** Stage and commit with a message that describes what actually
    changed — a real subject line, not a timestamp. Committing last (after the
    progress updates) means those updates land in the same commit and the hook
    doesn't have to sweep up after you.
@@ -354,8 +416,8 @@ A round that only answered a question and changed nothing needs no progress
 update and no commit. And if you forget the wrap-up, nothing is lost: if the
 optional `progress-check` hook is installed it blocks once with a reminder so
 you can catch up, and either way the `autocommit` hook commits the leftovers
-with a generic message — the routine just keeps `progress.md` and history
-readable.
+with a generic message — the routine just keeps `status.md`, `progress.md`, and
+git history readable.
 
 ## Safety rules (non-negotiable)
 
@@ -380,13 +442,14 @@ aggressive — the whole point is to help, never to surprise or destroy:
 
 - `scripts/autocommit.ps1` — Windows Stop-hook script (the safety net + push).
 - `scripts/autocommit.sh` — macOS/Linux Stop-hook script.
-- `scripts/progress-check.ps1` — Windows Stop-hook script (stale-progress.md
+- `scripts/progress-check.ps1` — Windows Stop-hook script (stale progress-file
   reminder; **opt-in only** — asked separately during setup, registered before
   autocommit when accepted).
 - `scripts/progress-check.sh` — macOS/Linux counterpart.
 - `assets/gitignore-base.txt` — universal `.gitignore` starting point.
-- `assets/progress-template.md` — starting structure for the project's
-  `progress.md` (a snapshot of current state — no append-only log; history
-  stays in git).
+- `assets/status-template.md` — starting structure for `status.md` (the
+  overwrite-semantics snapshot of current state).
+- `assets/progress-template.md` — starting structure for `progress.md` (the
+  append-only, newest-first history).
 - `references/gitignore-languages.md` — per-language `.gitignore` blocks to
   append based on the detected stack.

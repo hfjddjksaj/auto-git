@@ -1,25 +1,16 @@
 # Progress
 
-<!-- This file is a SNAPSHOT of the project's current state — not a history.
-     Every update rewrites it to be true *now*: delete anything completed,
-     superseded, or fixed. Deleting is safe — every previous version is in
-     git (`git log -p -- progress.md`). If this file only ever grows, it is
-     drifting into a ledger: trim it. -->
+<!-- This file is the project's HISTORY — append-only, newest entry at the top.
+     One entry per *meaningful* node: a feature landed, a decision made, a real
+     bug fixed, a direction changed. Not every round — typos, formatting, and
+     small tweaks belong in `git log`, not here. Never rewrite or delete an
+     existing entry; only prepend new ones. The snapshot of where things stand
+     right now lives in status.md.
 
-## Current status
+     Entry shape:
 
-_(where the project is right now, a few sentences)_
+     ## YYYY-MM-DD HH:MM — one-line summary
+     - what changed, with a pointer (src/auth.ts, the decision, the bug)
+-->
 
-## Active decisions & constraints
-
-_(only the ones still in effect, each with a pointer to where it lives in the
-code; delete when superseded)_
-
-## Next steps
-
-_(only what is actually next; delete items when done — completions live in
-`git log`)_
-
-## Known issues
-
-_(open problems worth remembering; delete when fixed)_
+## _(no entries yet — project just initialized)_
