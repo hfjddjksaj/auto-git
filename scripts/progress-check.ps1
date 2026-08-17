@@ -5,8 +5,12 @@
 # progress.md) untouched. It never writes content itself — it emits
 # {"decision":"block","reason":...} once so Claude (which has the context)
 # updates the progress files and commits.
-# Register it BEFORE autocommit.ps1 in the Stop hooks array. Fails open: any
-# doubt → exit 0 silently, so it can never trap the session.
+# Register it BEFORE autocommit.ps1 in the Stop hooks array, with an absolute
+# path (`pwsh -NoProfile -File "$CLAUDE_PROJECT_DIR/.claude/hooks/progress-check.ps1"`).
+# Fails open: any doubt → exit 0 silently, so it can never trap the session.
+#
+# Worktree-aware, like autocommit.ps1: it inspects the tree Claude is actually
+# working in (the session cwd), not whatever CLAUDE_PROJECT_DIR points at.
 
 # Read the hook input JSON from stdin.
 $stdin = ""
@@ -16,16 +20,29 @@ try { $stdin = [Console]::In.ReadToEnd() } catch {}
 # let autocommit.ps1 sweep whatever is left.
 if ($stdin -match '"stop_hook_active"\s*:\s*true') { exit 0 }
 
-# Operate from the project root when the harness tells us where it is.
-if ($env:CLAUDE_PROJECT_DIR) {
-    Set-Location -LiteralPath $env:CLAUDE_PROJECT_DIR -ErrorAction SilentlyContinue
+# --- Work-tree resolution (same precedence as autocommit.ps1) ---------------
+
+# The payload's "cwd" is the session's working directory — the authoritative
+# answer to "where is Claude working?" (the worktree, when it is in one).
+$hookCwd = $null
+if ($stdin) { try { $hookCwd = ($stdin | ConvertFrom-Json).cwd } catch { $hookCwd = $null } }
+
+$candidates = @()
+foreach ($c in @($hookCwd, (Get-Location).Path, $env:CLAUDE_PROJECT_DIR)) {
+    if ($c -and ($candidates -notcontains $c)) { $candidates += $c }
 }
 
-# Only act inside a git work tree.
-git rev-parse --is-inside-work-tree *> $null
-if ($LASTEXITCODE -ne 0) { exit 0 }
+# First candidate that is a real directory inside a git work tree wins.
+$workDir = $null
+foreach ($c in $candidates) {
+    if (-not (Test-Path -LiteralPath $c -PathType Container)) { continue }
+    try { Set-Location -LiteralPath $c -ErrorAction Stop } catch { continue }
+    git rev-parse --is-inside-work-tree *> $null
+    if ($LASTEXITCODE -eq 0) { $workDir = $c; break }
+}
+if (-not $workDir) { exit 0 }
 
-# Only guard auto-git projects: status.md or progress.md must exist at the repo
+# Only guard auto-git projects: status.md or progress.md must exist at the tree
 # root (progress.md alone = a project still on the old single-file layout).
 $top = git rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -ne 0 -or -not $top) { exit 0 }

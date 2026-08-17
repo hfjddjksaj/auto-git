@@ -82,11 +82,27 @@ If `.claude/settings.json` already contains a `Stop` hook that runs
 (`.gitignore`, the hook scripts, the initial commit) and stop. Don't duplicate
 anything.
 
-**One exception — migrate the layout before you stop.** If the project has a
-`progress.md` but no `status.md`, it was set up under the old single-file
-layout. Do the split from step 5 and the note upgrade from step 6, then stop.
-Skipping this leaves the project permanently on the old shape, since updating
-the central skill never reaches projects that were set up earlier.
+**Two exceptions — migrate before you stop.** Updating this skill never reaches
+projects that were set up earlier, so an existing install has to be repaired on
+the spot:
+
+1. **Worktree repair (do this whenever it applies).** Check the registered Stop
+   command and the installed scripts:
+   - If the command uses a **relative** path (`bash .claude/hooks/autocommit.sh`),
+     rewrite it to the absolute `$CLAUDE_PROJECT_DIR` form in step 4. A relative
+     path is resolved against the session's cwd, so the hook dies with
+     `No such file or directory` the moment Claude works anywhere but the main
+     checkout — a git worktree, most commonly.
+   - If `.claude/hooks/autocommit.sh` does not contain `pick_work_tree` (or
+     `.claude/hooks/autocommit.ps1` does not contain `$workDir`), it is the old
+     version that pinned itself to `CLAUDE_PROJECT_DIR` and would commit the
+     **main checkout instead of the worktree Claude is in**. Overwrite it from
+     `scripts/`, along with `progress-check.*` if that one is installed.
+2. **Layout migration.** If the project has a `progress.md` but no `status.md`,
+   it was set up under the old single-file layout. Do the split from step 5 and
+   the note upgrade from step 6.
+
+Then stop.
 
 Note: `autocommit` present without `progress-check` is a normal,
 complete install — `progress-check` is opt-in, and its absence usually means
@@ -159,8 +175,8 @@ approved step**.
 anything.** Present the hook script's path and the precise command that will run
 each round, and ask with a clear approve/decline prompt (use AskUserQuestion, or
 an equivalent explicit choice) — for example: *"Install the auto-commit Stop
-hook? It will run `bash .claude/hooks/autocommit.sh` after every round to commit
-your changes."*
+hook? It will run `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/autocommit.sh"` after
+every round to commit your changes."*
 
 - If the user **approves**, copy the script(s) and write the hook(s) (below).
   They'll also see Claude Code's own edit-permission prompt for `settings.json`
@@ -191,14 +207,22 @@ When approved, copy the hook script(s) for this OS and register them:
 
 - **Windows:** copy `scripts/autocommit.ps1` → `.claude/hooks/` (and
   `scripts/progress-check.ps1` too, if opted in). Hook commands:
-  - autocommit: `pwsh -NoProfile -File .claude/hooks/autocommit.ps1`
-  - progress-check (if opted in): `pwsh -NoProfile -File .claude/hooks/progress-check.ps1`
+  - autocommit: `pwsh -NoProfile -File "$CLAUDE_PROJECT_DIR/.claude/hooks/autocommit.ps1"`
+  - progress-check (if opted in): `pwsh -NoProfile -File "$CLAUDE_PROJECT_DIR/.claude/hooks/progress-check.ps1"`
   (fall back to `powershell -NoProfile -ExecutionPolicy Bypass -File ...` if
-  `pwsh` isn't available).
+  `pwsh` isn't available). The `.sh` scripts work on Windows too — Claude Code
+  runs hook commands through Git Bash — so either pair is fine there.
 - **macOS / Linux:** copy `scripts/autocommit.sh` (and `scripts/progress-check.sh`
   if opted in) → `.claude/hooks/` and mark them executable (`chmod +x`). Hook
-  commands: `bash .claude/hooks/autocommit.sh` and, if opted in,
-  `bash .claude/hooks/progress-check.sh`.
+  commands: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/autocommit.sh"` and, if
+  opted in, `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/progress-check.sh"`.
+
+**Always register the absolute `$CLAUDE_PROJECT_DIR` form, never a bare relative
+path.** The harness expands that variable in the command string (on Windows
+too), and a relative path is resolved against the *session's* cwd — which stops
+being the main checkout as soon as Claude enters a git worktree, and the hook
+then fails with `No such file or directory`. Quote the path: project paths
+contain spaces.
 
 Register by **merging** into any existing `.claude/settings.json` (never
 clobber other settings or hooks). With `autocommit` alone the shape is:
@@ -418,6 +442,28 @@ optional `progress-check` hook is installed it blocks once with a reminder so
 you can catch up, and either way the `autocommit` hook commits the leftovers
 with a generic message — the routine just keeps `status.md`, `progress.md`, and
 git history readable.
+
+## Git worktrees
+
+Claude Code can move a session into a git worktree (its own lives under
+`.claude/worktrees/<branch>`). Two things shift when that happens, and the hooks
+are built for both:
+
+- **The session's cwd becomes the worktree**, while `CLAUDE_PROJECT_DIR` keeps
+  pointing at the main checkout. So the hook command must reference the script
+  through `$CLAUDE_PROJECT_DIR` (that's where `.claude/hooks/` physically
+  lives), while the script itself must operate on the **cwd**, which is the tree
+  actually being edited. The scripts resolve that from the hook payload's `cwd`
+  field, falling back to the process cwd and then `CLAUDE_PROJECT_DIR`, and use
+  the first one that's inside a git work tree. Result: work on a worktree branch
+  is committed to *that* branch, and the main checkout is left alone.
+- **`.claude/` is gitignored, so a worktree has no `.claude/` of its own.** That
+  is fine for the native flow above (the config was loaded from the main
+  checkout at session start). But if a session is started *directly* inside a
+  hand-made worktree, that directory becomes `CLAUDE_PROJECT_DIR` and there are
+  no hooks to load at all — auto-git is simply not active there. If the user
+  works that way, copy `.claude/settings.json` and `.claude/hooks/` into the
+  worktree (or re-run this setup inside it).
 
 ## Safety rules (non-negotiable)
 

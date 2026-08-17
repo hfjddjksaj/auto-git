@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# auto-git Stop hook (macOS / Linux) — progress-check
+# auto-git Stop hook (macOS / Linux — and Windows, where Claude Code runs hook
+# commands through Git Bash) — progress-check
 #
 # The companion to autocommit.sh: a dumb, deterministic checker that nudges
 # Claude when a round changed files but left the progress files (status.md /
 # progress.md) untouched. It never writes content itself — it emits
 # {"decision":"block","reason":...} once so Claude (which has the context)
 # updates the progress files and commits.
-# Register it BEFORE autocommit.sh in the Stop hooks array. Fails open: any
-# doubt → exit 0 silently, so it can never trap the session.
+# Register it BEFORE autocommit.sh in the Stop hooks array, with an absolute
+# path (`bash "$CLAUDE_PROJECT_DIR/.claude/hooks/progress-check.sh"`). Fails
+# open: any doubt → exit 0 silently, so it can never trap the session.
+#
+# Worktree-aware, like autocommit.sh: it inspects the tree Claude is actually
+# working in (the session cwd), not whatever CLAUDE_PROJECT_DIR points at.
 set -u
 
 # Read the hook input JSON from stdin.
@@ -19,15 +24,45 @@ if printf '%s' "$INPUT" | grep -q '"stop_hook_active"[[:space:]]*:[[:space:]]*tr
   exit 0
 fi
 
-# Operate from the project root when the harness tells us where it is.
-if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
-  cd "$CLAUDE_PROJECT_DIR" 2>/dev/null || true
-fi
+# --- Work-tree resolution (same precedence as autocommit.sh) ----------------
 
-# Only act inside a git work tree.
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+# Extract the "cwd" field from the hook payload — the session's working
+# directory, which is the authoritative answer to "where is Claude working?".
+json_cwd() {
+  local s="$1" v
+  case "$s" in *'"cwd"'*) ;; *) return 1 ;; esac
+  v="${s#*\"cwd\"}"   # drop everything up to the key
+  v="${v#*\"}"        # drop the ": and land on the value
+  v="${v%%\"*}"       # keep the value
+  [ -n "$v" ] || return 1
+  v="${v//\\\\/\\}"   # JSON unescape: \\ -> \
+  v="${v//\\\//\/}"   # JSON unescape: \/ -> /
+  # A Windows path arrives with backslashes; forward slashes work everywhere.
+  case "$v" in [A-Za-z]:*) v="${v//\\//}" ;; esac
+  printf '%s' "$v"
+}
 
-# Only guard auto-git projects: status.md or progress.md must exist at the repo
+# First candidate that is a real directory inside a git work tree wins.
+pick_work_tree() {
+  local cand
+  for cand in "$@"; do
+    [ -n "$cand" ] || continue
+    [ -d "$cand" ] || continue
+    if ( cd "$cand" 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1 ); then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+hook_cwd="$(json_cwd "$INPUT" 2>/dev/null || true)"
+work_dir="$(pick_work_tree "$hook_cwd" "$PWD" "${CLAUDE_PROJECT_DIR:-}")" || exit 0
+cd "$work_dir" 2>/dev/null || exit 0
+
+# --- The check --------------------------------------------------------------
+
+# Only guard auto-git projects: status.md or progress.md must exist at the tree
 # root (progress.md alone = a project still on the old single-file layout).
 top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [ -n "$top" ] || exit 0
