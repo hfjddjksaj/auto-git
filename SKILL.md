@@ -3,8 +3,8 @@ name: auto-git
 description: >-
   Set up automatic, per-round git commits for a code project so the user's work
   is committed every round and never lost. It runs git init, writes a sensible
-  .gitignore, installs a Stop hook that auto-commits each round (and pushes when
-  an upstream is configured), and makes the initial commit — then keeps
+  .gitignore, installs a Stop hook that auto-commits each round (pushing is a
+  separate, opt-in hook), and makes the initial commit — then keeps
   committing as work continues, and keeps the project's progress files
   (status.md, progress.md, plan.md, and the like) current each round. Trigger it
   proactively whenever a new code project is being started or scaffolded, even
@@ -35,21 +35,29 @@ This skill combines two mechanisms because they have different strengths:
 
 1. **A Stop hook — the backbone.** A project-local `autocommit` hook commits
    any uncommitted changes after every round, automatically, whether or not
-   anyone remembers, and pushes when an upstream is configured. The harness
-   runs it, so it cannot be forgotten. This is what *guarantees* nothing is
-   lost. An optional companion, `progress-check`, is offered separately during
-   setup and **never installed by default** (see step 4): if a round changed
-   files but left both progress files (`status.md`, `progress.md`) untouched, it
-   blocks the stop once with a reminder so you update them while you still have
-   the context (it never writes content itself, and a `stop_hook_active` guard
-   means it can never loop).
+   anyone remembers. The harness runs it, so it cannot be forgotten. This is
+   what *guarantees* nothing is lost. It **only commits** — everything it does
+   is local.
+
+   Two optional companions are offered separately during setup and **never
+   installed by default** (see step 4):
+
+   - `progress-check` — if a round changed files but left both progress files
+     (`status.md`, `progress.md`) untouched, it blocks the stop once with a
+     reminder so you update them while you still have the context (it never
+     writes content itself, and a `stop_hook_active` guard means it can never
+     loop).
+   - `autopush` — pushes after `autocommit`, and only when the branch already
+     has an upstream and is ahead of it. Commit and push are deliberately
+     separate hooks: committing is a local safety net that costs nothing, while
+     pushing publishes work to a remote, and that should be its own decision.
 
 2. **You writing real commit messages — the polish.** A hook is a dumb shell
    script; it can only write a generic timestamped message. A commit message
    that actually says what changed can only come from you, during the turn.
    So when you're working in an auto-git project, you commit meaningful changes
    yourself as the last step of a round. The hook then finds a clean tree and
-   only handles pushing (or sweeps up anything you left behind).
+   does nothing (or sweeps up anything you left behind).
 
 The result: meaningful messages whenever you're active, and a guaranteed commit
 every round regardless.
@@ -82,23 +90,38 @@ If `.claude/settings.json` already contains a `Stop` hook that runs
 (`.gitignore`, the hook scripts, the initial commit) and stop. Don't duplicate
 anything.
 
-**Two exceptions — migrate before you stop.** Updating this skill never reaches
-projects that were set up earlier, so an existing install has to be repaired on
-the spot:
+**Three exceptions — migrate before you stop.** Updating this skill never
+reaches projects that were set up earlier, so an existing install has to be
+repaired on the spot:
 
-1. **Worktree repair (do this whenever it applies).** Check the registered Stop
-   command and the installed scripts:
-   - If the command uses a **relative** path (`bash .claude/hooks/autocommit.sh`),
-     rewrite it to the absolute `$CLAUDE_PROJECT_DIR` form in step 4. A relative
-     path is resolved against the session's cwd, so the hook dies with
-     `No such file or directory` the moment Claude works anywhere but the main
-     checkout — a git worktree, most commonly.
-   - If `.claude/hooks/autocommit.sh` does not contain `pick_work_tree` (or
-     `.claude/hooks/autocommit.ps1` does not contain `$workDir`), it is the old
-     version that pinned itself to `CLAUDE_PROJECT_DIR` and would commit the
-     **main checkout instead of the worktree Claude is in**. Overwrite it from
-     `scripts/`, along with `progress-check.*` if that one is installed.
-2. **Layout migration.** If the project has a `progress.md` but no `status.md`,
+1. **Refresh stale hook scripts (do this whenever it applies).** Every script in
+   `scripts/` carries a `# auto-git-version: N` stamp within its first two
+   lines. Compare each against the same stamp in the project's
+   `.claude/hooks/`. If an installed script has a **lower stamp, or none at
+   all**, it predates fixes it needs: overwrite it from `scripts/` — every
+   script the project has installed, not just the one you happened to check.
+   An unstamped `autocommit` is the version that pinned itself to
+   `CLAUDE_PROJECT_DIR` and commits the **main checkout instead of the worktree
+   Claude is in**; it also pushes, which is now `autopush`'s job alone.
+
+   Also check the registered Stop command itself: if it uses a **relative** path
+   (`bash .claude/hooks/autocommit.sh`), rewrite it to the absolute
+   `$CLAUDE_PROJECT_DIR` form from step 4. A relative path is resolved against
+   the session's cwd, so the hook dies with `No such file or directory` the
+   moment Claude works anywhere but the main checkout — a git worktree, most
+   commonly.
+
+   Refreshing scripts must not change *which* hooks are registered. If the
+   project has no `autopush`, leave it that way — its absence means the user
+   didn't opt in, and silently starting to push their work would be exactly the
+   surprise this skill exists to avoid. Offer it only if they ask (step 4).
+2. **Worktree-ignore repair.** If `.gitignore` has no `.claude/worktrees/` line,
+   add it (step 3). Then check whether a worktree already got committed:
+   `git ls-files -s .claude/worktrees` printing anything means the main branch
+   is carrying a phantom gitlink. Drop it with
+   `git rm --cached -r --quiet .claude/worktrees` and commit — that only adds a
+   commit, rewrites nothing, and leaves the worktree on disk untouched.
+3. **Layout migration.** If the project has a `progress.md` but no `status.md`,
    it was set up under the old single-file layout. Do the split from step 5 and
    the note upgrade from step 6.
 
@@ -160,9 +183,14 @@ dependencies, secrets, and OS/editor junk.
   only the critical entries it's missing (especially the secrets block: `.env`,
   `*.pem`, `*.key`, credentials). Mention to the user what you added.
 
-Secrets must never be committed — always make sure the secrets block is present.
+Two entries are mandatory either way:
 
-### 4. Install the Stop hook — ask for explicit approval first
+- **The secrets block.** Secrets must never be committed.
+- **`.claude/worktrees/`.** Claude Code puts its worktrees there, inside the
+  main checkout. Without this line `git add -A` records a worktree as a phantom
+  gitlink on the main branch — see the *Git worktrees* section.
+
+### 4. Install the Stop hooks — ask for explicit approval first
 
 A Stop hook runs a shell command automatically after every round, so Claude Code
 treats installing one as security-sensitive: under auto-accept / auto mode the
@@ -200,22 +228,42 @@ choice, and spell out the consequence so they can actually decide — for exampl
 > nothing else changes: autocommit still commits everything; progress updates
 > just rely on my per-round routine alone."*
 
-Install it only on an explicit yes. On a no — or no clear answer — register
-`autocommit` alone and move on; don't re-ask in later rounds.
+Install it only on an explicit yes. On a no — or no clear answer — don't
+register it, and don't re-ask in later rounds.
+
+**The optional `autopush` hook — always ask, never install by default.**
+`autocommit` never pushes; committing is local and costs nothing, while pushing
+publishes the user's work, so it is a separate hook and a separate decision.
+Offer it as its own explicit choice — for example:
+
+> *"Optionally, also install the `autopush` Stop hook? It pushes after each
+> round's commit, but only when the current branch already has an upstream and
+> is ahead of it — no remote configured means it does nothing at all. It never
+> creates remotes or upstreams and never force-pushes. Say no and everything
+> stays local until you push yourself."*
+
+Install it only on an explicit yes. If the project has no remote yet, still ask
+rather than assuming — the hook is harmless until an upstream exists, and it is
+the user's call whether adding a remote later should start publishing
+automatically.
 
 When approved, copy the hook script(s) for this OS and register them:
 
-- **Windows:** copy `scripts/autocommit.ps1` → `.claude/hooks/` (and
-  `scripts/progress-check.ps1` too, if opted in). Hook commands:
-  - autocommit: `pwsh -NoProfile -File "$CLAUDE_PROJECT_DIR/.claude/hooks/autocommit.ps1"`
+- **Windows:** copy `scripts/autocommit.ps1` → `.claude/hooks/` (plus
+  `scripts/progress-check.ps1` and `scripts/autopush.ps1`, each only if opted
+  in). Hook commands:
   - progress-check (if opted in): `pwsh -NoProfile -File "$CLAUDE_PROJECT_DIR/.claude/hooks/progress-check.ps1"`
+  - autocommit: `pwsh -NoProfile -File "$CLAUDE_PROJECT_DIR/.claude/hooks/autocommit.ps1"`
+  - autopush (if opted in): `pwsh -NoProfile -File "$CLAUDE_PROJECT_DIR/.claude/hooks/autopush.ps1"`
   (fall back to `powershell -NoProfile -ExecutionPolicy Bypass -File ...` if
   `pwsh` isn't available). The `.sh` scripts work on Windows too — Claude Code
   runs hook commands through Git Bash — so either pair is fine there.
-- **macOS / Linux:** copy `scripts/autocommit.sh` (and `scripts/progress-check.sh`
-  if opted in) → `.claude/hooks/` and mark them executable (`chmod +x`). Hook
-  commands: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/autocommit.sh"` and, if
-  opted in, `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/progress-check.sh"`.
+- **macOS / Linux:** copy `scripts/autocommit.sh` (plus
+  `scripts/progress-check.sh` and `scripts/autopush.sh`, each only if opted in)
+  → `.claude/hooks/` and mark them executable (`chmod +x`). Hook commands:
+  - progress-check (if opted in): `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/progress-check.sh"`
+  - autocommit: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/autocommit.sh"`
+  - autopush (if opted in): `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/autopush.sh"`
 
 **Always register the absolute `$CLAUDE_PROJECT_DIR` form, never a bare relative
 path.** The harness expands that variable in the command string (on Windows
@@ -241,22 +289,24 @@ clobber other settings or hooks). With `autocommit` alone the shape is:
 }
 ```
 
-If the user opted into `progress-check`, its entry goes **before** the
-autocommit entry in the same array:
+Each hook the user opted into joins that same inner array. With all three:
 
 ```json
         "hooks": [
           { "type": "command", "command": "<progress-check command from above>" },
-          { "type": "command", "command": "<autocommit command from above>" }
+          { "type": "command", "command": "<autocommit command from above>" },
+          { "type": "command", "command": "<autopush command from above>" }
         ]
 ```
 
-**Order matters:** `progress-check` must be listed before `autocommit` — it has
-to see the dirty tree before `autocommit` sweeps it clean.
+**Order matters, and it is always this one:** `progress-check` → `autocommit` →
+`autopush`. `progress-check` has to see the dirty tree before `autocommit`
+sweeps it clean, and `autopush` can only push what `autocommit` has already
+committed. Drop whichever entries the user declined; the survivors keep their
+relative order.
 
 If a `Stop` array already exists, add these entries to it rather than replacing
-it. Don't add duplicates if `autocommit` / `progress-check` commands are already
-present.
+it. Don't add duplicates if these commands are already present.
 
 ### 5. Set up progress tracking (status.md + progress.md)
 
@@ -373,10 +423,19 @@ At the end of any round that changed the project, do these before finishing:
    documents** — architecture, key decisions, commands, or structure. Don't
    rewrite it every round.
 5. **Commit** with a clear, descriptive message as the final step. A Stop hook is
-   a safety net that commits anything left over and pushes when an upstream is
-   configured. Commit locally; never rewrite history or force-push.
+   a safety net that commits anything left over. Commit locally; never rewrite
+   history or force-push. Whether commits also get pushed automatically depends
+   on whether this project installed the separate `autopush` hook — check
+   `.claude/settings.json` rather than assuming either way.
 
 Rounds that only answered a question and changed nothing need no update or commit.
+
+**Hook freshness — do this once when you notice it, not every round.** The
+scripts in `.claude/hooks/` carry a `# auto-git-version: N` stamp. If the
+auto-git skill is available in the session and its `scripts/` carry a higher
+number, the copies here predate fixes they need: overwrite them from the skill,
+leave the set of registered hooks unchanged, and commit. The copies are
+per-project, so updating the skill never reaches this project on its own.
 ```
 
 **Upgrade an older note in place — don't just skip it.** "An equivalent note is
@@ -385,8 +444,8 @@ any auto-git mention. If the project's `CLAUDE.md` has an *older or weaker* vers
 of this note — one that treats `progress.md` as the snapshot, or that still tells
 sessions to keep an append-only "Log" inside it — rewrite it to the wording above
 instead of leaving it stale, and split the files per step 5. Preserve any deliberate
-project-specific choices the old note encoded (a commit-only "the hook never pushes"
-policy, non-default progress-file names, a project working language) and change only
+project-specific choices the old note encoded (non-default progress-file names, a
+project working language, an explicit no-push policy) and change only
 the progress-file discipline. One caveat: if the project's progress files are
 gitignored, keep the "delete freely, history is in `git log`" clause out of its note
 — with nothing versioned, `status.md` deletions lose history unless the corresponding
@@ -407,9 +466,11 @@ git commit -m "chore: initial commit (auto-git baseline)"
 ```
 
 Then tell the user what you set up in a couple of lines: repo initialized,
-`.gitignore` written, `status.md` + `progress.md` created, Stop hook installed
-(or skipped, if they declined), initial commit made, and whether auto-push is
-active (it is only once they add a remote + upstream).
+`.gitignore` written, `status.md` + `progress.md` created, which Stop hooks are
+installed (and which they declined), and the initial commit made. Be explicit
+about pushing: if they skipped `autopush`, say plainly that nothing will ever
+leave the machine on its own; if they took it, say it stays dormant until they
+add a remote and an upstream.
 
 ## Working in an auto-git project (every round after setup)
 
@@ -433,8 +494,9 @@ When a round changed the project, wrap it up in this order before you finish:
    doesn't have to sweep up after you.
 
 Group a round's work into one sensible commit when you can; a couple of commits
-is fine if the round did genuinely separate things. You don't need to push
-manually — the hook pushes when an upstream exists.
+is fine if the round did genuinely separate things. Pushing is not automatic
+unless this project installed the optional `autopush` hook — without it, commits
+stay local until someone pushes.
 
 A round that only answered a question and changed nothing needs no progress
 update and no commit. And if you forget the wrap-up, nothing is lost: if the
@@ -445,9 +507,9 @@ git history readable.
 
 ## Git worktrees
 
-Claude Code can move a session into a git worktree (its own lives under
-`.claude/worktrees/<branch>`). Two things shift when that happens, and the hooks
-are built for both:
+Claude Code can move a session into a git worktree (its own live under
+`.claude/worktrees/<branch>`). Three things follow, and the hooks are built for
+all three:
 
 - **The session's cwd becomes the worktree**, while `CLAUDE_PROJECT_DIR` keeps
   pointing at the main checkout. So the hook command must reference the script
@@ -457,13 +519,18 @@ are built for both:
   field, falling back to the process cwd and then `CLAUDE_PROJECT_DIR`, and use
   the first one that's inside a git work tree. Result: work on a worktree branch
   is committed to *that* branch, and the main checkout is left alone.
-- **`.claude/` is gitignored, so a worktree has no `.claude/` of its own.** That
-  is fine for the native flow above (the config was loaded from the main
-  checkout at session start). But if a session is started *directly* inside a
-  hand-made worktree, that directory becomes `CLAUDE_PROJECT_DIR` and there are
-  no hooks to load at all — auto-git is simply not active there. If the user
-  works that way, copy `.claude/settings.json` and `.claude/hooks/` into the
-  worktree (or re-run this setup inside it).
+- **`.claude/hooks/` and `.claude/settings.json` are tracked, so a worktree gets
+  its own copies.** That is deliberate. It means a session started *directly*
+  inside a hand-made worktree still loads the hooks, and auto-git is active
+  there with nothing copied by hand. It also means anyone who clones the repo
+  inherits the hooks — which is intended, and is why installing them takes
+  explicit approval in step 4.
+- **`.claude/worktrees/` must be gitignored** (step 3). Being under `.claude/`
+  does not exclude it — nothing else in there is excluded either. Without that
+  line, `git add -A` in the main checkout sees a nested repository and records
+  the worktree as a phantom gitlink on the main branch, which then re-commits
+  every time the worktree's branch moves. Step 0 repairs projects set up before
+  the line existed.
 
 ## Safety rules (non-negotiable)
 
@@ -473,11 +540,17 @@ aggressive — the whole point is to help, never to surprise or destroy:
 - **Local-first, no history rewriting.** Never `git reset --hard`, `rebase`,
   `commit --amend`, force-push, or anything that discards work. Only ever add
   commits.
-- **Push only when it's safe.** The hook pushes solely when the current branch
+- **Committing never publishes.** `autocommit` only commits; it cannot push.
+  Pushing lives in `autopush`, a separate hook the user has to opt into, so a
+  project never starts sending work to a remote because it got a safety net.
+- **Push only when it's safe.** `autopush` pushes solely when the current branch
   already has an upstream tracking branch and is ahead of it. It never creates
   remotes, sets upstreams, or force-pushes. If a push fails (e.g. the remote
   moved), it stays quiet and leaves the commit local — it does not retry
   destructively.
+- **Never commit a worktree into its parent.** `.gitignore` must contain
+  `.claude/worktrees/`. Without it, `git add -A` in the main checkout records
+  the worktree as a phantom gitlink on the main branch.
 - **Never commit secrets.** The `.gitignore` secrets block is mandatory. If you
   notice a secret-looking file that isn't ignored, flag it rather than committing
   it.
@@ -486,8 +559,12 @@ aggressive — the whole point is to help, never to surprise or destroy:
 
 ## Bundled resources
 
-- `scripts/autocommit.ps1` — Windows Stop-hook script (the safety net + push).
+- `scripts/autocommit.ps1` — Windows Stop-hook script (the commit safety net;
+  it does not push).
 - `scripts/autocommit.sh` — macOS/Linux Stop-hook script.
+- `scripts/autopush.ps1` — Windows Stop-hook script (safe push; **opt-in only** —
+  asked separately during setup, registered *after* autocommit when accepted).
+- `scripts/autopush.sh` — macOS/Linux counterpart.
 - `scripts/progress-check.ps1` — Windows Stop-hook script (stale progress-file
   reminder; **opt-in only** — asked separately during setup, registered before
   autocommit when accepted).

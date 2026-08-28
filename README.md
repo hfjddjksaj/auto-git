@@ -12,16 +12,19 @@ When activated in a code project, Claude:
    block), creates `status.md` + `progress.md`, and makes the initial commit.
 2. With your explicit approval, installs a project-local **Stop hook** that
    runs after every round:
-   - **autocommit** — commits anything left uncommitted as a safety net, and
-     pushes only when the current branch already has an upstream and is ahead
-     of it. Never force-pushes, never rewrites history, always exits 0.
-3. Offers one more hook as a **separate, opt-in choice — never installed by
-   default**, with its consequences spelled out first:
+   - **autocommit** — commits anything left uncommitted as a safety net.
+     Commit only: it never pushes, never rewrites history, always exits 0.
+3. Offers two more hooks as **separate, opt-in choices — neither installed by
+   default**, with their consequences spelled out first:
    - **progress-check** — if a round changed files but left both `status.md`
      and `progress.md` untouched, it blocks the stop once with a reminder so
      Claude (which has the context) refreshes them and commits. Trade-off: some
      rounds take one extra beat, and it can also fire on your own manual edits.
      It never loops and never writes content itself.
+   - **autopush** — pushes after each round's commit, and only when the branch
+     already has an upstream and is ahead of it. Committing is local and free;
+     pushing publishes your work, so it is a separate hook and a separate
+     decision. Never creates remotes or upstreams, never force-pushes.
 4. Records a per-round routine in the project's `CLAUDE.md` so future sessions
    keep the progress files current and write meaningful commit messages.
 
@@ -77,8 +80,9 @@ git -C ~/.claude/skills/auto-git pull
 ```
 SKILL.md                      # the skill definition Claude Code loads
 scripts/
-  autocommit.sh / .ps1        # Stop hook: commit safety net + safe push
-  progress-check.sh / .ps1    # Stop hook: stale progress-file reminder
+  autocommit.sh / .ps1        # Stop hook: commit safety net (never pushes)
+  progress-check.sh / .ps1    # Stop hook: stale progress-file reminder (opt-in)
+  autopush.sh / .ps1          # Stop hook: safe push (opt-in)
 assets/
   gitignore-base.txt          # universal .gitignore starting point
   status-template.md          # status.md template (snapshot)
@@ -91,9 +95,14 @@ references/
 
 - Local-first: only ever **adds** commits — no reset, rebase, amend, or
   force-push.
-- Pushes only when an upstream is already configured and the branch is ahead.
-- Secrets block in `.gitignore` is mandatory; hooks respect `.gitignore`.
+- Committing never publishes: `autocommit` cannot push. Pushing is `autopush`,
+  a separate hook you have to opt into, and it only pushes when an upstream is
+  already configured and the branch is ahead.
+- Secrets block in `.gitignore` is mandatory, as is `.claude/worktrees/` so a
+  worktree never gets committed into its parent. Hooks respect `.gitignore`.
 - Hooks always exit 0 — they can never block or break your session.
+- Hooks are worktree-aware: they act on the tree Claude is actually working in,
+  so work on a worktree branch is committed to *that* branch.
 
 ## License
 
@@ -121,9 +130,10 @@ git clone https://github.com/hfjddjksaj/auto-git.git "$env:USERPROFILE\.claude\s
 ```
 
 装好后，在任意代码项目里**新开**一个 Claude Code 会话，说"开启自动提交"即可；
-新建项目时 skill 也会自动触发。autocommit hook（兜底提交/推送）只会装进具体
-项目，且安装前会征求你的同意；progress-check（进度提醒）是**可选项** ——
-安装时会单独询问并先说明后果，不同意就不装，默认不启用。
+新建项目时 skill 也会自动触发。autocommit hook（兜底提交）只会装进具体项目，
+且安装前会征求你的同意；它**只提交，不推送**。另外两个 hook 都是**可选项**，
+安装时单独询问并先说明后果，不同意就不装：progress-check（进度提醒）、
+autopush（安全推送 —— 仅在分支已有上游且领先时推，从不创建远端或强推）。
 
 旧版本里 `progress.md` 本身就是快照；已经用旧版装好的项目，skill 下次在那里
 跑到时会自动拆成 `status.md` + `progress.md`，不会丢内容。

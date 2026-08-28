@@ -1,3 +1,4 @@
+# auto-git-version: 2
 # auto-git Stop hook (Windows / PowerShell) — progress-check
 #
 # The companion to autocommit.ps1: a dumb, deterministic checker that nudges

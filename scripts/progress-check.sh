@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# auto-git-version: 2
 # auto-git Stop hook (macOS / Linux — and Windows, where Claude Code runs hook
 # commands through Git Bash) — progress-check
 #

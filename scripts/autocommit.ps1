@@ -1,8 +1,10 @@
+# auto-git-version: 2
 # auto-git Stop hook (Windows / PowerShell)
 #
-# Commits any uncommitted changes as a safety net, then pushes if — and only
-# if — the current branch has an upstream and is ahead of it. Never force-pushes
-# and never rewrites history. Always exits 0 so it can never block Claude.
+# Commits any uncommitted changes as a safety net. That is all it does: it does
+# NOT push. Pushing is a separate, separately-approved hook (autopush.ps1), so
+# that a project can have the local safety net without anything ever leaving the
+# machine. Never rewrites history. Always exits 0 so it can never block Claude.
 #
 # Worktree-aware: it commits the tree Claude is *actually working in*. Inside a
 # git worktree the session's cwd is the worktree while CLAUDE_PROJECT_DIR still
@@ -17,6 +19,9 @@ $stdin = ""
 try { $stdin = [Console]::In.ReadToEnd() } catch {}
 
 # --- Work-tree resolution ---------------------------------------------------
+# Kept verbatim in every auto-git hook rather than dot-sourced from a shared
+# file: a hook that silently dies because one helper path failed to resolve is
+# worse than a few duplicated lines.
 
 # The payload's "cwd" is the session's working directory — the authoritative
 # answer to "where is Claude working?" (the worktree, when it is in one).
@@ -38,9 +43,11 @@ foreach ($c in $candidates) {
 }
 if (-not $workDir) { exit 0 }
 
-# --- Commit + push ----------------------------------------------------------
+# --- Commit -----------------------------------------------------------------
 
-# Stage everything. git add -A respects .gitignore, so ignored files stay out.
+# Stage everything. git add -A respects .gitignore, so ignored files stay out —
+# including .claude/worktrees/, which must never be committed into the main
+# checkout (it would land there as a phantom gitlink).
 git add -A *> $null
 
 # `git diff --cached --quiet` exits 0 when nothing is staged, non-zero when
@@ -49,15 +56,6 @@ git diff --cached --quiet *> $null
 if ($LASTEXITCODE -ne 0) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     git commit -q -m "chore: auto-commit (safety net) $ts" *> $null
-}
-
-# Push only when an upstream is configured and we are ahead of it.
-git rev-parse --abbrev-ref --symbolic-full-name '@{u}' *> $null
-if ($LASTEXITCODE -eq 0) {
-    $ahead = git rev-list --count '@{u}..HEAD' 2>$null
-    if ($LASTEXITCODE -eq 0 -and [int]$ahead -gt 0) {
-        git push *> $null
-    }
 }
 
 exit 0

@@ -11,6 +11,13 @@ Desktop.ini
 .vscode/
 *.iml
 
+# === Claude Code worktrees ===
+# A worktree lives inside the main checkout, so without this line `git add -A`
+# records it as a phantom gitlink on the main branch. Ignore only worktrees/ —
+# .claude/hooks/ and .claude/settings.json must stay tracked, so that a worktree
+# (and anyone who clones the repo) gets the hooks too.
+.claude/worktrees/
+
 # === Secrets (never commit) ===
 .env
 .env.*
