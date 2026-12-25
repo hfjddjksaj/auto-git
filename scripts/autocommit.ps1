@@ -116,9 +116,9 @@ try {
                 if (-not $title -and $l -match '"type":"(ai|custom)-title"') {
                     try { $d = $l | ConvertFrom-Json } catch { continue }
                     $title = if ($d.customTitle) { $d.customTitle } else { [string]$d.aiTitle }
-                } elseif (-not $effort -and $l.Contains('"type":"turn_context"')) {   # Codex
+                } elseif (-not $effort -and $l -match '"type":"(turn_context|configuration_update)"') {   # Codex
                     try { $d = $l | ConvertFrom-Json } catch { continue }
-                    $effort = [string]$d.payload.effort
+                    $effort = if ($d.payload.effort) { [string]$d.payload.effort } else { [string]$d.payload.reasoning.effort }
                 } elseif ((-not $last -or -not $model) -and $l.Contains('"type":"assistant"')) {
                     try { $d = $l | ConvertFrom-Json } catch { continue }
                     if ($d.isSidechain) { continue }
@@ -135,7 +135,7 @@ try {
         } catch {}
     }
     # Codex keeps titles in <codex home>/session_index.jsonl; the newest line wins.
-    if (-not $title -and $payload.session_id -and $payload.transcript_path -match '^(.*?)[\\/]sessions[\\/]') {
+    if (-not $title -and $payload.session_id -and ($payload.transcript_path -replace '^\\\\\?\\') -match '^(.*?)[\\/]sessions[\\/]') {
         try {
             $hit = [System.IO.File]::ReadAllLines("$($Matches[1])/session_index.jsonl", $utf8) |
                 Where-Object { $_.Contains([string]$payload.session_id) } | Select-Object -Last 1

@@ -127,9 +127,9 @@ printf '%s' "$INPUT" | AG_PROJECT="$project" AG_BRANCH="$branch" perl -Mutf8 -MJ
         if ($title eq "" && $l =~ /"type":"(?:ai|custom)-title"/) {
           my $d = eval { $json->decode($l) } or next;
           $title = $d->{customTitle} // $d->{aiTitle} // "";
-        } elsif ($effort eq "" && $l =~ /"type":"turn_context"/) {     # Codex
+        } elsif ($effort eq "" && $l =~ /"type":"(?:turn_context|configuration_update)"/) {   # Codex
           my $d = eval { $json->decode($l) } or next;
-          $effort = $d->{payload}{effort} // "";
+          $effort = $d->{payload}{effort} // $d->{payload}{reasoning}{effort} // "";
         } elsif (($last eq "" || $model eq "") && $l =~ /"type":"assistant"/) {
           my $d = eval { $json->decode($l) } or next;
           next if $d->{isSidechain};

@@ -60,5 +60,6 @@ with `git log -g --format='%gd %an | %s' refs/auto-git/<branch>`.
 ## What the message contains
 
 Codex sends the model but not the effort or the chat title. The script reads the
-effort from the session transcript and the title from `session_index.jsonl`, both
+effort from the session transcript (`turn_context`, or `configuration_update` when
+the chat has no effort of its own) and the title from `session_index.jsonl`, both
 in the Codex home folder. A chat with no title is shown with the project name only.
