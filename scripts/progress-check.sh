@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# auto-git-version: 2
+# auto-git-version: 3
 # auto-git Stop hook (macOS / Linux — and Windows, where Claude Code runs hook
 # commands through Git Bash) — progress-check
 #
@@ -20,7 +20,7 @@ set -u
 INPUT="$(cat 2>/dev/null || true)"
 
 # Never loop: if this stop already came from a blocked stop, stay quiet and
-# let autocommit.sh sweep whatever is left.
+# let autocommit.sh snapshot whatever is left.
 if printf '%s' "$INPUT" | grep -q '"stop_hook_active"[[:space:]]*:[[:space:]]*true'; then
   exit 0
 fi
@@ -73,8 +73,20 @@ top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 changes="$(git status --porcelain 2>/dev/null)" || exit 0
 [ -n "$changes" ] || exit 0
 
+# Same content as the last auto-git snapshot → this round changed nothing; the
+# leftovers are from an earlier round (or another session). Stay quiet.
+snapshot="refs/auto-git/$(git symbolic-ref -q --short HEAD 2>/dev/null || printf 'detached-%s' "$(basename "$top")")"
+if git rev-parse -q --verify "$snapshot" >/dev/null 2>&1; then
+  tmp_index="$(git rev-parse --absolute-git-dir)/auto-git-check.$$"
+  cp "$(git rev-parse --git-path index)" "$tmp_index" 2>/dev/null
+  GIT_INDEX_FILE="$tmp_index" git add -A --ignore-errors >/dev/null 2>&1
+  tree="$(GIT_INDEX_FILE="$tmp_index" git write-tree 2>/dev/null || true)"
+  rm -f "$tmp_index" "$tmp_index.lock"
+  [ -n "$tree" ] && [ "$tree" = "$(git rev-parse -q --verify "$snapshot^{tree}")" ] && exit 0
+fi
+
 # Either progress file already touched this round → the routine was followed
-# (or the sweep will include it). Loose match on purpose: over-matching fails
+# (or will be, when it is committed). Loose match on purpose: over-matching fails
 # open.
 if printf '%s\n' "$changes" | grep -Eq '(status|progress)\.md'; then
   exit 0

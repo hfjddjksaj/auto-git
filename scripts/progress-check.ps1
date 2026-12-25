@@ -1,4 +1,4 @@
-# auto-git-version: 2
+﻿# auto-git-version: 3
 # auto-git Stop hook (Windows / PowerShell) — progress-check
 #
 # The companion to autocommit.ps1: a dumb, deterministic checker that nudges
@@ -18,7 +18,7 @@ $stdin = ""
 try { $stdin = [Console]::In.ReadToEnd() } catch {}
 
 # Never loop: if this stop already came from a blocked stop, stay quiet and
-# let autocommit.ps1 sweep whatever is left.
+# let autocommit.ps1 snapshot whatever is left.
 if ($stdin -match '"stop_hook_active"\s*:\s*true') { exit 0 }
 
 # --- Work-tree resolution (same precedence as autocommit.ps1) ---------------
@@ -54,8 +54,24 @@ if (-not (Test-Path (Join-Path $top 'status.md')) -and
 $changes = git status --porcelain 2>$null | Out-String
 if (-not $changes.Trim()) { exit 0 }
 
+# Same content as the last auto-git snapshot → this round changed nothing; the
+# leftovers are from an earlier round (or another session). Stay quiet.
+$branch = git symbolic-ref -q --short HEAD 2>$null
+if (-not $branch) { $branch = "detached-$(Split-Path -Leaf $top)" }
+$snapTree = git rev-parse -q --verify "refs/auto-git/$branch^{tree}" 2>$null
+if ($snapTree) {
+    $tmpIndex = Join-Path (git rev-parse --absolute-git-dir) "auto-git-check.$PID"
+    Copy-Item -LiteralPath (git rev-parse --git-path index) -Destination $tmpIndex -Force -ErrorAction SilentlyContinue
+    $env:GIT_INDEX_FILE = $tmpIndex
+    git add -A --ignore-errors *> $null
+    $tree = git write-tree 2>$null
+    Remove-Item Env:GIT_INDEX_FILE
+    Remove-Item -LiteralPath $tmpIndex, "$tmpIndex.lock" -Force -ErrorAction SilentlyContinue
+    if ($tree -and $tree -eq $snapTree) { exit 0 }
+}
+
 # Either progress file already touched this round → the routine was followed
-# (or the sweep will include it). Loose match on purpose: over-matching fails
+# (or will be, when it is committed). Loose match on purpose: over-matching fails
 # open.
 if ($changes -match '(status|progress)\.md') { exit 0 }
 
